@@ -56,7 +56,8 @@ MAILPIT_URL="http://localhost:18025"
 export QA_MOCK_ORKESTRATOR="$QA_ROOT/bin/mock-orkestrator-static"
 ORKESTRATOR_URL="http://localhost:${ORKESTRATOR_PORT:-18083}"
 
-log()  { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+STEP=""
+log()  { STEP="$*"; printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
 die()  { printf '\n\033[31mqa: %s\033[0m\n' "$*" >&2; exit 1; }
 
@@ -67,9 +68,12 @@ wait_for() { # wait_for <url> <what> [seconds]
 
 # --- build -----------------------------------------------------------------
 
-build() {
+build_tools() {
   log "building"
   ( cd "$QA_ROOT" && go build -o bin/ ./cmd/... ) || die "qa tools failed to build"
+}
+
+build() {
   # The mock orkestrator runs in a container off a bind mount, so it has to be
   # static and built for the docker server, which is not the host on macOS.
   local target
@@ -172,6 +176,7 @@ YAML
 }
 
 plakman_start() { # plakman_start <phase>
+  log "plakman ($1)"
   plakman_config
   # A plakman of someone else's on our port would answer our health check and
   # take the whole run, so refuse rather than test the wrong daemon.
@@ -215,7 +220,7 @@ plakman_stop() {
 
 # --- the suite -------------------------------------------------------------
 
-run_suite() { # run_suite <name> <-run regexp> <outfile>
+run_suite() { # run_suite <phase> <-run regexp> [-skip regexp]
   ( cd "$PLAKMAN_SRC" && \
     PLAKMAN_DAEMON="$PLAKMAN_URL" \
     PLAKMAN_PARENT="$PARENT_URL" \
@@ -223,25 +228,51 @@ run_suite() { # run_suite <name> <-run regexp> <outfile>
     PLAKMAN_DATABASE="$DB_URL" \
     PLAKMAN_TEST_MINIO_HOST="$MINIO_HOST" \
     PLAKMAN_REQUIRE_INFRA=1 \
-    go test -tags devel -count=1 -v -timeout 35m ./tests/ -run "$2" ${4:+-skip "$4"} ) > "$3" 2>&1
-  return $?
+    go test -tags devel -json -count=1 -timeout 35m ./tests/ -run "$2" ${3:+-skip "$3"} ) > "$LOGS/$1.json" 2>&1
 }
 
-# run_api runs one API scenario package against the standing instance and
-# prints one line per scenario, subtests included, so the summary names the
-# contract that broke rather than the file it lives in. The label is what
-# the summary calls the phase; the api is the wire pcpctl speaks in it.
-run_api() { # run_api <package> <label> <pcpctl api> <outfile>
+# run_api runs one API scenario package against the standing instance; the
+# api is the wire pcpctl speaks in it.
+run_api() { # run_api <phase> <package> <pcpctl api>
   ( cd "$QA_ROOT" && \
     PLAKMAN_URL="$PLAKMAN_URL" PLAKMAN_PARENT="$PARENT_URL" \
     PCPCTL_BIN="$QA_ROOT/bin/pcpctl" PCPCTL_API="$3" \
-    go test "./api/$1/..." -count=1 -v -timeout 20m ) > "$4" 2>&1
+    go test "./api/$2/..." -json -count=1 -timeout 20m ) > "$LOGS/$1.json" 2>&1
+}
+
+# --- the view ---------------------------------------------------------------
+
+revision() { # revision <name> <dir>
+  local sha
+  sha="$(git -C "$2" rev-parse --short HEAD 2>/dev/null || echo '?')"
+  [ -n "$(git -C "$2" status --porcelain --untracked-files=no 2>/dev/null)" ] && sha="$sha (dirty)"
+  printf '%s %s' "$1" "$sha"
+}
+
+# The header of the view: what the run tested, written where the report finds
+# it again when run by hand on the logs.
+revisions() {
+  { revision plakman "$PLAKMAN_SRC"; printf '  '; revision qa "$QA_ROOT"; printf '  '
+    revision pcpctl "$PCPCTL_SRC"; printf '  '; revision core-api "$CORE_API_SRC"; printf '\n'
+  } > "$LOGS/revisions"
+}
+
+finish() { # finish [<rig step that died>]
+  log "result"
+  local filter=""
+  [ "$SUITE" != . ] && filter="$SUITE"
+  "$QA_ROOT/bin/report" -qa "$QA_ROOT" -plakman "$PLAKMAN_SRC" \
+    ${filter:+-suite "$filter"} ${1:+-failed "$1"} "$LOGS"
   local rc=$?
-  grep -E '^\s*--- (PASS|FAIL|SKIP)' "$4" | sed -E 's/^ *//; s/^--- //; s/ \(.*\)$//' \
-    | awk -v v="$2" '{printf "    %-5s %s/%s\n", $1, v, $2}'
-  if [ "$rc" -ne 0 ] && ! grep -qE '^\s*--- FAIL' "$4"; then
-    # Nothing ran: a build failure or a harness that could not connect.
-    sed 's/^/    /' "$4" | tail -20
+  printf '\n    logs     %s\n' "$LOGS"
+
+  # Coverage, from the daemon's own log: what it mounted at startup versus what
+  # it answered. A green run says what we tested; only the untouched list says
+  # what we are still guessing at.
+  if compgen -G "$LOGS/plakman.*.log" >/dev/null; then
+    printf '\n'
+    "$QA_ROOT/bin/ledger" "$LOGS"/plakman.*.log | sed 's/^/    /'
+    "$QA_ROOT/bin/ledger" "$LOGS"/plakman.*.log > "$LOGS/ledger.txt" 2>&1
   fi
   return $rc
 }
@@ -250,6 +281,11 @@ run_api() { # run_api <package> <label> <pcpctl api> <outfile>
 
 main() {
   mkdir -p "$STATE" "$LOGS"
+  # What the last run left would read as this run's.
+  rm -f "$LOGS"/*.json "$LOGS"/plakman.*.log "$LOGS"/qa.txt "$LOGS"/ledger.txt "$LOGS"/revisions
+  revisions
+  build_tools
+  trap 'finish "$STEP"' EXIT
   build
   infra_up
 
@@ -257,9 +293,7 @@ main() {
   reset
   plakman_start bootstrap
   log "bootstrap (pristine instance)"
-  run_suite bootstrap 'TestBootstrap$' "$LOGS/bootstrap.out"
-  p1=$?
-  grep -E '^\s+--- (PASS|FAIL)' "$LOGS/bootstrap.out" | sed 's/^/    /' || true
+  run_suite bootstrap 'TestBootstrap$'
 
   # Everything else shares one enrolled, seeded instance.
   reset
@@ -280,50 +314,29 @@ main() {
   log "coverage scenarios"
   ( cd "$QA_ROOT" && \
     PLAKMAN_URL="$PLAKMAN_URL" PLAKMAN_PARENT="$PARENT_URL" \
-    go test ./scenarios/... -count=1 -v ) > "$LOGS/scenarios.out" 2>&1
-  p2=$?
-  grep -E '^--- (PASS|FAIL|SKIP)' "$LOGS/scenarios.out" | sed 's/^/    /' || true
+    go test ./scenarios/... -json -count=1 ) > "$LOGS/scenarios.json" 2>&1
 
   # The API contract, service by service: v1 as pcpctl drives it, then v2
   # mirroring every v1 scenario by name. A v2 scenario that fails names the
   # v1 feature it mirrors, so a red line here is either a broken contract or
   # a parity gap. See api/README.md.
   log "api v1 scenarios (pcpctl)"
-  run_api v1 v1 v1 "$LOGS/api-v1.out"
-  p4=$?
+  run_api api-v1 v1 v1
   log "api v2 scenarios (parity)"
-  run_api v2 v2 v2 "$LOGS/api-v2.out"
-  p5=$?
+  run_api api-v2 v2 v2
   # The v1 scenarios once more, with pcpctl speaking v2: the same commands,
   # the same exit codes, over pcpctl's v2 wire. A feature v2 has no route
   # for is asserted as pcpctl's own refusal, so a red line here is the wire
   # disagreeing with v1, not a parity gap.
   log "api v1 scenarios (pcpctl on v2)"
-  run_api v1 pcpctl-v2 v2 "$LOGS/api-pcpctl-v2.out"
-  p6=$?
+  run_api api-pcpctl-v2 v1 v2
 
   log "plakman suite"
-  run_suite suite "$SUITE" "$LOGS/suite.out" 'TestBootstrap$'
-  p3=$?
-  grep -E '^--- (PASS|FAIL)' "$LOGS/suite.out" | sed 's/^/    /' || true
+  run_suite suite "$SUITE" 'TestBootstrap$'
 
-  # --- report ---
-  log "result"
-  pass=$(cat "$LOGS"/*.out | grep -cE '^--- PASS' || true)
-  fail=$(cat "$LOGS"/*.out | grep -cE '^--- FAIL' || true)
-  printf '    passed   %s\n    failed   %s\n' "$pass" "$fail"
-  printf '    logs     %s\n' "$LOGS"
-
-  # Coverage, from the daemon's own log: what it mounted at startup versus what
-  # it answered. A green run says what we tested; only the untouched list says
-  # what we are still guessing at.
-  printf '\n'
-  "$QA_ROOT/bin/ledger" "$LOGS"/plakman.*.log | sed 's/^/    /'
-  "$QA_ROOT/bin/ledger" "$LOGS"/plakman.*.log > "$LOGS/ledger.txt" 2>&1
-  if [ "$fail" -gt 0 ]; then
-    printf '\n    failing:\n'
-    cat "$LOGS"/*.out | grep -E '^\s*--- FAIL' | sed 's/^/      /'
-  fi
+  trap - EXIT
+  finish
+  local rc=$?
 
   if [ "$KEEP" = "1" ]; then
     printf '\n    kept running: plakman %s, parent %s (KEEP=1)\n' "$PLAKMAN_URL" "$PARENT_URL"
@@ -335,7 +348,7 @@ main() {
     [ -n "${QA_OWNS_AGENT:-}" ] && kill "$QA_OWNS_AGENT" 2>/dev/null
   fi
 
-  [ "$p1" -eq 0 ] && [ "$p2" -eq 0 ] && [ "$p3" -eq 0 ] && [ "$p4" -eq 0 ] && [ "$p5" -eq 0 ] && [ "$p6" -eq 0 ]
+  return "$rc"
 }
 
 main "$@"
