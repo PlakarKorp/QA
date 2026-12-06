@@ -37,15 +37,15 @@ func TestFailing(t *testing.T) {
 }
 
 func TestRender(t *testing.T) {
-	v1 := &pkg{repo: "qa", tests: []testlist.Test{
+	v1 := &pkg{group: "qa scenarios", tests: []testlist.Test{
 		{Name: "TestQuota", Doc: "TestQuota: get and set a quota."},
 		{Name: "TestOnlyV1", Doc: "TestOnlyV1 has no mirror."},
 	}}
-	v2 := &pkg{repo: "qa", tests: []testlist.Test{
+	v2 := &pkg{group: "qa scenarios", tests: []testlist.Test{
 		{Name: "TestQuota", Doc: "TestQuota: get and set a quota."},
 		{Name: "TestParity", Doc: "TestParity: every v1 scenario has a v2 mirror."},
 	}}
-	own := &pkg{repo: "qa", tests: []testlist.Test{{Name: "TestReads"}}}
+	own := &pkg{group: "qa scenarios", tests: []testlist.Test{{Name: "TestReads"}}}
 	blocks := []block{
 		{"scenarios", []column{{"", own, []string{"scenarios"}}}},
 		{"api", []column{{"v1", v1, []string{"api-v1"}}, {"v2", v2, []string{"api-v2"}}, {"pcpctl/v2", v1, []string{"api-pcpctl-v2"}}}},
@@ -147,7 +147,7 @@ func TestOutcomeReasonsAndMerging(t *testing.T) {
 }
 
 func TestCountsOnePhaseOfTwo(t *testing.T) {
-	v1 := &pkg{repo: "qa", tests: []testlist.Test{{Name: "TestA"}, {Name: "TestB"}}}
+	v1 := &pkg{group: "qa scenarios", tests: []testlist.Test{{Name: "TestA"}, {Name: "TestB"}}}
 	blocks := []block{{"api", []column{{"v1", v1, []string{"api-v1"}}, {"pcpctl/v2", v1, []string{"api-pcpctl-v2"}}}}}
 	both, _ := parsePhase(strings.NewReader(stream("run TestA", "pass TestA", "run TestB", "pass TestB")))
 	one, _ := parsePhase(strings.NewReader(stream("run TestA", "pass TestA")))
@@ -155,5 +155,64 @@ func TestCountsOnePhaseOfTwo(t *testing.T) {
 	got := counts(blocks, build(blocks, l))
 	if want := "qa scenarios   2 expected, 1 ran"; len(got) != 1 || got[0] != want {
 		t.Errorf("counts() = %q, want %q", got, want)
+	}
+}
+
+func TestApiv2Section(t *testing.T) {
+	apiv2 := &pkg{group: "plakman tests/apiv2", tests: []testlist.Test{
+		{Name: "TestHealth", Doc: "TestHealth: the instance answers."},
+		{Name: "TestBundles", Doc: "TestBundles: a bundle's lifecycle."},
+		{Name: "TestEdges"},
+	}}
+	tests := &pkg{group: "plakman tests", tests: []testlist.Test{{Name: "TestBootstrap"}}}
+	blocks := []block{
+		{"plakman tests/apiv2", []column{{"", apiv2, []string{"apiv2"}}}},
+		{"plakman tests", []column{{"", tests, []string{"bootstrap"}}}},
+	}
+	phase := func(lines ...string) *phaseLog {
+		t.Helper()
+		pl, err := parsePhase(strings.NewReader(stream(lines...)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pl
+	}
+	skipped := []string{"run TestHealth", "pass TestHealth", "run TestBundles", "output TestBundles     x_test.go:1: PLAKMAN_TOKEN not set", "skip TestBundles"}
+	l := &logs{phases: map[string]*phaseLog{
+		"apiv2":     phase(skipped...),
+		"bootstrap": phase("run TestBootstrap", "pass TestBootstrap"),
+	}}
+	v := view{sections: build(blocks, l)}
+	v.counts = counts(blocks, v.sections)
+
+	var b strings.Builder
+	render(&b, v, style{})
+	want := `plakman tests/apiv2   3 expected, 2 ran
+plakman tests         1 expected, 1 ran
+
+plakman tests/apiv2
+  ✓ health: the instance answers
+  ✗ bundles: a bundle's lifecycle
+      PLAKMAN_TOKEN not set
+  ✗ edges
+      did not run
+
+plakman tests
+  ✓ bootstrap
+`
+	if got := b.String(); got != want {
+		t.Errorf("render() =\n%s\nwant\n%s", got, want)
+	}
+	if !failing(v.sections) {
+		t.Error("failing() = false with an apiv2 test that did not run")
+	}
+
+	l.phases["apiv2"] = phase(append(skipped, "run TestEdges", "pass TestEdges")...)
+	v.sections = build(blocks, l)
+	if failing(v.sections) {
+		t.Error("failing() = true when apiv2's only red is a skip")
+	}
+	if got := counts(blocks, v.sections)[0]; got != "plakman tests/apiv2   3 expected, 3 ran" {
+		t.Errorf("counts() = %q", got)
 	}
 }

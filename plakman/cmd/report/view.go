@@ -25,7 +25,7 @@ type block struct {
 }
 
 type pkg struct {
-	repo  string // "qa" or "plakman"
+	group string // the header line it is counted on
 	dir   string
 	tags  []string
 	tests []testlist.Test
@@ -155,12 +155,14 @@ func counts(blocks []block, sections []section) []string {
 	type tally struct{ expected, ran int }
 	var order []string
 	per := map[string]*tally{}
+	width := 0
 	for _, k := range keys {
-		t, ok := per[k.pkg.repo]
+		t, ok := per[k.pkg.group]
 		if !ok {
 			t = &tally{}
-			per[k.pkg.repo] = t
-			order = append(order, k.pkg.repo)
+			per[k.pkg.group] = t
+			order = append(order, k.pkg.group)
+			width = max(width, len(k.pkg.group)+2)
 		}
 		t.expected++
 		if ran[k] {
@@ -168,9 +170,8 @@ func counts(blocks []block, sections []section) []string {
 		}
 	}
 	var out []string
-	for _, repo := range order {
-		what := map[string]string{"qa": "qa scenarios", "plakman": "plakman tests"}[repo]
-		out = append(out, fmt.Sprintf("%-14s %d expected, %d ran", what, per[repo].expected, per[repo].ran))
+	for _, group := range order {
+		out = append(out, fmt.Sprintf("%-*s %d expected, %d ran", width, group, per[group].expected, per[group].ran))
 	}
 	return out
 }
