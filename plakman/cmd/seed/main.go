@@ -148,23 +148,88 @@ func main() {
 	if err := c.EndpointWithLimitOffset(inventoryPath, 500, 0).Get(&page); err != nil {
 		fail("list inventories", err)
 	}
+	var invID uuid.UUID
 	for _, inv := range page.Items {
 		if inv.Name == *invName {
-			ok("self-managed inventory already present", inv.ID)
-			fmt.Println("\nPASS  instance seeded (credential-free profile)")
-			return
+			invID = inv.ID
+			ok("self-managed inventory already present", invID)
 		}
 	}
-
-	var created api.InventoryCreateResponse
-	if err := c.Endpoint(inventoryPath+"/self-managed").Post(api.InventorySelfManagedCreate{
-		InventoryCreateRequest: api.InventoryCreateRequest{Name: *invName},
-	}, &created); err != nil {
-		fail("create self-managed inventory", err)
+	if invID == uuid.Nil {
+		var created api.InventoryCreateResponse
+		if err := c.Endpoint(inventoryPath+"/self-managed").Post(api.InventorySelfManagedCreate{
+			InventoryCreateRequest: api.InventoryCreateRequest{Name: *invName},
+		}, &created); err != nil {
+			fail("create self-managed inventory", err)
+		}
+		invID = created.ID
+		ok("self-managed inventory created", invID)
 	}
-	ok("self-managed inventory created", created.ID)
+
+	// The connector is never driven; its endpoint and credentials are placeholders.
+	urnID := seedResource(c, invID, "qa-bucket")
+	seedConnector(c, orgID, urnID, "qa-store")
 
 	fmt.Println("\nPASS  instance seeded (credential-free profile)")
+}
+
+func seedResource(c *client.Client, invID uuid.UUID, name string) uuid.UUID {
+	path := "/api/v1/inventories/" + invID.String() + "/resources"
+	var page api.PaginatedResponse[api.ResourceEntry]
+	if err := c.EndpointWithLimitOffset(path, 100, 0).Get(&page); err != nil {
+		fail("list resources", err)
+	}
+	for _, r := range page.Items {
+		if r.Name == name {
+			ok("resource already present", r.URNID)
+			return r.URNID
+		}
+	}
+	var res api.ResourceEntry
+	if err := c.Endpoint(path).Post(api.InventoryEntry{
+		URN: "urn:qa:" + name, Name: name, Class: "object-storage", SubClass: "s3", Service: "s3",
+		Endpoints: []api.ResourceHostEndpoint{{Endpoint: "127.0.0.1"}},
+	}, &res); err != nil {
+		fail("add resource", err)
+	}
+	ok("resource added", res.URNID)
+	return res.URNID
+}
+
+func seedConnector(c *client.Client, orgID, urnID uuid.UUID, name string) {
+	path := "/api/v1/account/organizations/" + orgID.String() + "/connectors"
+	var page api.PaginatedResponse[struct{}]
+	// search narrows the 50-row page to ours.
+	if err := c.EndpointWithLimitOffset(path+"?type=store&search="+name, 50, 0).Get(&page); err != nil {
+		fail("list connectors", err)
+	}
+	if len(page.Items) > 0 {
+		ok("store connector already present", name)
+		return
+	}
+	var integrations api.PaginatedResponse[api.GetIntegrationsResponse]
+	if err := c.EndpointWithLimitOffset("/api/v1/integrations?type=store", 100, 0).Get(&integrations); err != nil {
+		fail("list integrations", err)
+	}
+	req := api.CreateConnectorRequest{
+		Name: name, Type: api.ConnectorStore, Protocol: "s3", URNID: urnID,
+		Fields: map[string]api.ConfigurationField{
+			"access_key": {Value: "qa"}, "secret_access_key": {Value: "qa"}, "root": {Value: "/qa"},
+		},
+	}
+	for _, i := range integrations.Items {
+		if i.Name == "s3" {
+			req.Integration.Id = i.Id
+		}
+	}
+	if req.Integration.Id == uuid.Nil {
+		fail("add store connector", errors.New("no s3 integration installed for stores"))
+	}
+	var res api.UpdateConnectorResponse
+	if err := c.Endpoint(path).Post(&req, &res); err != nil {
+		fail("add store connector", err)
+	}
+	ok("store connector added", res.ID)
 }
 
 var errNotInCatalog = errors.New("not in catalog")
