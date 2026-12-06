@@ -26,8 +26,8 @@ qa:
 qa-keep:
 	@KEEP=1 rig/qa.sh
 
-# An enrolled, seeded instance, left standing and running no tests. What you
-# want while writing scenarios against it.
+# An enrolled, seeded instance, left standing, with plakman's own suite
+# skipped. What you want while writing scenarios against it.
 instance:
 	@KEEP=1 SUITE='^$$' rig/qa.sh
 

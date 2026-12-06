@@ -350,6 +350,16 @@ main() {
   log "api v1 scenarios (pcpctl on v2)"
   run_api api-pcpctl-v2 v1 v2
 
+  # Before plakman's suite, for the reason ours are.
+  log "plakman v2 suite (tests/apiv2)"
+  local token
+  token="$(PLAKMAN_URL="$PLAKMAN_URL" PLAKMAN_PARENT="$PARENT_URL" "$QA_ROOT/bin/badge")" \
+    || die "no v2 badge for tests/apiv2"
+  ( cd "$PLAKMAN_SRC/tests/apiv2" && \
+    PLAKMAN_URL="$PLAKMAN_URL" PLAKMAN_TOKEN="$token" \
+    PLAKMAN_EMAIL=admin@example.com PLAKMAN_PASSWORD=foobar \
+    go test . -json -count=1 -timeout 20m ) > "$LOGS/apiv2.json" 2>&1
+
   log "plakman suite"
   run_suite suite "$SUITE" 'TestBootstrap$'
 
