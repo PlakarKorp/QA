@@ -4,13 +4,11 @@
 package apiv2
 
 import (
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/PlakarKorp/QA/plakman/internal/testlist"
 )
 
 // TestParity: every v1 scenario has a v2 scenario of the same name. It reads
@@ -37,28 +35,13 @@ func TestParity(t *testing.T) {
 // doc comment, which is the feature it covers.
 func scenarios(t *testing.T, dir string) map[string]string {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+	tests, err := testlist.Scan(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	found := map[string]string{}
-	fset := token.NewFileSet()
-	for _, file := range files {
-		f, err := parser.ParseFile(fset, file, nil, parser.ParseComments)
-		if err != nil {
-			t.Fatalf("parse %s: %v", file, err)
-		}
-		for _, decl := range f.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Recv != nil || !strings.HasPrefix(fn.Name.Name, "Test") || fn.Name.Name == "TestMain" {
-				continue
-			}
-			feature := ""
-			if fn.Doc != nil {
-				feature = strings.SplitN(strings.TrimSpace(fn.Doc.Text()), "\n", 2)[0]
-			}
-			found[fn.Name.Name] = feature
-		}
+	for _, test := range tests {
+		found[test.Name] = strings.SplitN(test.Doc, "\n", 2)[0]
 	}
 	return found
 }
