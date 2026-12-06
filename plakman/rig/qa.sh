@@ -275,6 +275,9 @@ finish() { # finish [<rig step that died>]
   "$QA_ROOT/bin/report" -qa "$QA_ROOT" -plakman "$PLAKMAN_SRC" \
     ${filter:+-suite "$filter"} ${1:+-failed "$1"} "$LOGS"
   local rc=$?
+  local rig="rig: public URL is $PLAKMAN_URL where plakman tests pin http://plakman.test; an external daemon, so in-process-only tests skip"
+  printf '\n%s\n' "$rig"
+  [ -f "$LOGS/qa.txt" ] && printf '\n%s\n' "$rig" >> "$LOGS/qa.txt"
   if [ "$ROTATE" = 1 ]; then
     since_last_run
     [ -f "$LOGS/qa.txt" ] && cp -f "$LOGS/qa.txt" "$LOGS/qa.prev.txt"
