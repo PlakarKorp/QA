@@ -32,6 +32,13 @@ func Testify(t *testing.T) {}
 func helper() {}
 
 func TestTwo(t *testing.T) {}
+
+//go:norace
+func TestDirective(t *testing.T) {}
+
+// TestApart: a comment set apart by a blank line is no doc comment.
+
+func TestApart(t *testing.T) {}
 `)
 	write("b_test.go", `//go:build devel
 
@@ -50,7 +57,7 @@ func TestNotATestFile() {}
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Test{{"TestOne", "TestOne: the first.\nMore."}, {"TestTwo", ""}}
+	want := []Test{{"TestOne", "TestOne: the first.\nMore."}, {"TestTwo", ""}, {"TestDirective", ""}, {"TestApart", ""}}
 	if len(got) != len(want) {
 		t.Fatalf("Scan() = %+v, want %+v", got, want)
 	}
@@ -64,8 +71,8 @@ func TestNotATestFile() {}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 3 || got[2].Name != "TestDevel" {
-		t.Errorf("Scan(devel) = %+v, want TestOne, TestTwo, TestDevel", got)
+	if len(got) != 5 || got[4].Name != "TestDevel" {
+		t.Errorf("Scan(devel) = %+v, want TestOne, TestTwo, TestDirective, TestApart, TestDevel", got)
 	}
 
 	write("d_test.go", "package p\n\nfunc TestBroken(t *testing.T) {\n")
