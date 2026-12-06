@@ -57,6 +57,7 @@ export QA_MOCK_ORKESTRATOR="$QA_ROOT/bin/mock-orkestrator-static"
 ORKESTRATOR_URL="http://localhost:${ORKESTRATOR_PORT:-18083}"
 
 STEP=""
+ROTATE=0  # set once a full (SUITE=.) run reaches bootstrap
 log()  { STEP="$*"; printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
 die()  { printf '\n\033[31mqa: %s\033[0m\n' "$*" >&2; exit 1; }
@@ -257,6 +258,16 @@ revisions() {
   } > "$LOGS/revisions"
 }
 
+# since_last_run: scenario lines only; header and reason lines are excluded.
+since_last_run() {
+  [ -f "$LOGS/qa.prev.txt" ] && [ -f "$LOGS/qa.txt" ] || return 0
+  printf '\nsince last run (same RUN_DIR)\n  was: %s\n' "$(head -n1 "$LOGS/qa.prev.txt")"
+  local changes
+  changes="$(diff -U0 <(grep '^  [^ ]' "$LOGS/qa.prev.txt") <(grep '^  [^ ]' "$LOGS/qa.txt") \
+    | sed -n 's/^\([-+]\)  /  \1 /p')"
+  printf '%s\n' "${changes:-  no change}"
+}
+
 finish() { # finish [<rig step that died>]
   log "result"
   local filter=""
@@ -264,6 +275,10 @@ finish() { # finish [<rig step that died>]
   "$QA_ROOT/bin/report" -qa "$QA_ROOT" -plakman "$PLAKMAN_SRC" \
     ${filter:+-suite "$filter"} ${1:+-failed "$1"} "$LOGS"
   local rc=$?
+  if [ "$ROTATE" = 1 ]; then
+    since_last_run
+    [ -f "$LOGS/qa.txt" ] && cp -f "$LOGS/qa.txt" "$LOGS/qa.prev.txt"
+  fi
   printf '\n    logs     %s\n' "$LOGS"
 
   # Coverage, from the daemon's own log: what it mounted at startup versus what
@@ -293,6 +308,7 @@ main() {
   reset
   plakman_start bootstrap
   log "bootstrap (pristine instance)"
+  [ "$SUITE" = . ] && ROTATE=1
   run_suite bootstrap 'TestBootstrap$'
 
   # Everything else shares one enrolled, seeded instance.
