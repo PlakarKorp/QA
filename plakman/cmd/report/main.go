@@ -32,8 +32,9 @@ func main() {
 		*plakmanDir = filepath.Join(*qaDir, "..", "..", "plakman")
 	}
 
-	qa := func(dir string) *pkg { return &pkg{repo: "qa", dir: filepath.Join(*qaDir, dir)} }
-	tests := &pkg{repo: "plakman", dir: filepath.Join(*plakmanDir, "tests"), tags: []string{"devel"}}
+	qa := func(dir string) *pkg { return &pkg{group: "qa scenarios", dir: filepath.Join(*qaDir, dir)} }
+	tests := &pkg{group: "plakman tests", dir: filepath.Join(*plakmanDir, "tests"), tags: []string{"devel"}}
+	apiv2 := &pkg{group: "plakman tests/apiv2", dir: filepath.Join(*plakmanDir, "tests", "apiv2")}
 	apiV1 := qa("api/v1")
 	blocks := []block{
 		{"scenarios", []column{{"", qa("scenarios"), []string{"scenarios"}}}},
@@ -42,6 +43,7 @@ func main() {
 			{"v2", qa("api/v2"), []string{"api-v2"}},
 			{"pcpctl/v2", apiV1, []string{"api-pcpctl-v2"}},
 		}},
+		{"plakman tests/apiv2", []column{{"", apiv2, []string{"apiv2"}}}},
 		{"plakman tests", []column{{"", tests, []string{"bootstrap", "suite"}}}},
 	}
 	for _, b := range blocks {

@@ -52,6 +52,15 @@ func TestDevel(t *testing.T) {}
 
 func TestNotATestFile() {}
 `)
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write("sub/d_test.go", `package sub
+
+import "testing"
+
+func TestInSubdirectory(t *testing.T) {}
+`)
 
 	got, err := Scan(dir)
 	if err != nil {
