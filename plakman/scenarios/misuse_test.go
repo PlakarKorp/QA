@@ -100,7 +100,7 @@ func TestConnectorTestOnRealConnector(t *testing.T) {
 		} `json:"items"`
 	}
 	if err := owner.EndpointWithLimitOffset(
-		"/api/v1/account/organizations/"+orgID.String()+"/connectors", 100, 0).Get(&page); err != nil {
+		"/api/v1/account/organizations/"+orgID.String()+"/connectors?type=store", 50, 0).Get(&page); err != nil {
 		t.Skipf("cannot list connectors: %v", err)
 	}
 	if len(page.Items) == 0 {
