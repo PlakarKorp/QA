@@ -94,6 +94,17 @@ func main() {
 	c := plakman.Client(client.WithToken(badge.Token))
 	ok("owner badge")
 
+	settings := "/api/v1/account/organizations/" + orgID.String() + "/settings/"
+	if err := c.Endpoint(settings+"public_url").Call("PUT", map[string]string{"url": *plakmanURL}, nil); err != nil {
+		fail("set public URL", err)
+	}
+	for _, name := range []string{"oauth_server", "sso_login"} {
+		if err := c.Endpoint(settings+name).Call("PUT", map[string]bool{"enabled": true}, nil); err != nil {
+			fail("turn "+name+" on", err)
+		}
+	}
+	ok("public URL, OAuth server and single sign-on on", *plakmanURL)
+
 	// The retention floor is a deployment policy, and it decides what a prune
 	// is allowed to remove: at the default of 3 restore points per source, a
 	// scenario that takes a source to one snapshot cannot prune anything. A QA
