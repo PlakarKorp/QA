@@ -11,11 +11,17 @@ import (
 	"github.com/PlakarKorp/QA/plakman/internal/testlist"
 )
 
-// TestParity: every v1 scenario has a v2 scenario of the same name. It reads
-// the test functions out of both packages' sources, so adding a v1 scenario
-// without its mirror is a red line here, naming the feature by the comment
-// above the v1 function.
+// TestParity: every v1 scenario has a v2 mirror, and every scenario in
+// api/v1, api/v2 and scenarios/ has a doc comment.
 func TestParity(t *testing.T) {
+	for _, dir := range []string{"../v1", ".", "../../scenarios"} {
+		for _, test := range scan(t, dir) {
+			if test.Doc == "" {
+				t.Errorf("%s/%s has no doc comment", dir, test.Name)
+			}
+		}
+	}
+
 	v1 := scenarios(t, "../v1")
 	v2 := scenarios(t, ".")
 
@@ -35,13 +41,18 @@ func TestParity(t *testing.T) {
 // doc comment, which is the feature it covers.
 func scenarios(t *testing.T, dir string) map[string]string {
 	t.Helper()
+	found := map[string]string{}
+	for _, test := range scan(t, dir) {
+		found[test.Name] = strings.SplitN(test.Doc, "\n", 2)[0]
+	}
+	return found
+}
+
+func scan(t *testing.T, dir string) []testlist.Test {
+	t.Helper()
 	tests, err := testlist.Scan(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := map[string]string{}
-	for _, test := range tests {
-		found[test.Name] = strings.SplitN(test.Doc, "\n", 2)[0]
-	}
-	return found
+	return tests
 }
