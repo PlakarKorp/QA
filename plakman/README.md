@@ -15,6 +15,7 @@ in source-of-truth.
     cmd/enroll        drives a fresh instance through enrollment
     cmd/seed          brings an enrolled instance to what the scenarios assume
     cmd/catalog       prints the catalog as the instance sees it
+    cmd/report        the view of a run: one line per scenario, from the logs
     api/              the API contract scenarios: v1 through pcpctl, v2 mirroring
                       them one for one (see api/README.md)
     rig/compose.qa.yaml  overrides plakman's compose for a QA stack
@@ -52,6 +53,16 @@ Needs the plakman and core-api checkouts beside QA, and
     make qa-keep       # same, leaves the instance up to poke at
     make instance      # an enrolled, seeded instance, left standing
     make api           # the API scenarios against it (api-v1, api-v2 for one side)
+
+A run ends with the view: one line per scenario the sources expect, with a
+mark per phase that ran it, and the reason under every red one. The API block
+shows v1, v2 and pcpctl-on-v2 side by side. A scenario that never started is
+red and says why -- the rig step that died, the test the package panicked in,
+or nothing but "did not run" when a `SUITE` filter left it out -- rather than
+missing from the list. Findings and skips are red but do not fail the run;
+failures, panics, timeouts and scenarios that did not run do. The plain view
+is in `logs/qa.txt`, each phase's `go test -json` stream in `logs/<phase>.json`,
+and `bin/report logs/` prints it again.
 
 `PLAKMAN_SRC`, `CORE_API_SRC` and `PCPCTL_SRC` point at the trees (default
 `../../plakman`, `../../core-api`, `../../pcpctl`); `S3_VERSION` pins the s3
