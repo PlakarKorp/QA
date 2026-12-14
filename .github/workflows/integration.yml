@@ -185,7 +185,7 @@ jobs:
       # upload warns. Asking for it here would fail every caller that does not.
       - name: coverage
         if: ${{ !cancelled() }}
-        uses: PlakarKorp/QA/.github/actions/coverage@c5c61beaaa33da125ef21282bc07bf52237c2f19 # v1.0.3
+        uses: PlakarKorp/QA/.github/actions/coverage@fa2d78aeb6ca1684d077a0b4d1941461cb673a2e # v1.0.4
         with:
           working-directory: ${{ inputs.dir }}
           flag: ${{ inputs.dir }}
