@@ -51,6 +51,10 @@ without one:
 
     ssh-keygen -t ed25519 -N '' -C plakar-bench -f /data/bench/deploy_key
 
+The **plakar-bench** workflow starts a run by hand. It needs a self-hosted
+runner labelled `plakar-bench` on the machine, whose user may run
+`plakar-bench` through sudo.
+
 ## What the numbers mean
 
 - What an operation reads is in the page cache before it starts. The disk is network
