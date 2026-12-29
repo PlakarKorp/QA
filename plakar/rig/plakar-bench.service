@@ -7,3 +7,5 @@ Requires=minio.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/plakar-bench run
+# Also after a failure: the report shows what failed.
+ExecStopPost=@ROOT@/bin/plakar-bench-publish

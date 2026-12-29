@@ -26,7 +26,7 @@ mkdir -p "$ROOT"/{bin,src,results}
 step "packages"
 apt-get -o DPkg::Lock::Timeout=300 update -qq
 apt-get -o DPkg::Lock::Timeout=300 install -y -qq --no-install-recommends \
-	bpftrace ca-certificates curl gcc git jq libc6-dev make openssl perl >/dev/null
+	bpftrace ca-certificates curl gcc git jq libc6-dev make openssh-client openssl perl >/dev/null
 
 step "go $GO_VERSION"
 if [ "$("$ROOT/go/bin/go" env GOVERSION 2>/dev/null)" != "go$GO_VERSION" ]; then
@@ -80,6 +80,8 @@ git -C "$ROOT/korpus" submodule update --init --depth 1 --jobs 4
 
 step "plakar-bench"
 (cd "$HERE" && go build -o "$ROOT/bin/plakar-bench" ./cmd/plakar-bench)
+install -m 0755 "$HERE/rig/publish.sh" "$ROOT/bin/plakar-bench-publish"
+curl -fsSL https://api.github.com/meta | jq -r '.ssh_keys[] | "github.com " + .' > "$ROOT/known_hosts"
 cat > /usr/local/bin/plakar-bench <<EOF
 #!/bin/sh
 set -a

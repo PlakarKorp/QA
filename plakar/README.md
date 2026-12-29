@@ -1,7 +1,7 @@
 # plakar benchmark
 
 Profiles plakar's `main` on [Korpus](https://github.com/PlakarKorp/Korpus) every
-day at 02:00 UTC.
+day at 02:00 UTC, and publishes the report on <https://plakarkorp.github.io/QA/>.
 
 | Scenario | Source | Store |
 |---|---|---|
@@ -43,6 +43,13 @@ A run builds and executes the ref as root. Only measure code you trust.
 
 The report is a static site in `/data/bench/results`: `index.html` is the last
 run, and each run has its own directory.
+
+After the daily run, `plakar-bench-publish` puts the last 10 runs on the
+`gh-pages` branch, without the raw stacks. It replaces the branch each time. It
+needs a deploy key with write access to this repository, and does nothing
+without one:
+
+    ssh-keygen -t ed25519 -N '' -C plakar-bench -f /data/bench/deploy_key
 
 ## What the numbers mean
 
