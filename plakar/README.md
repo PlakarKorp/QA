@@ -52,8 +52,9 @@ without one:
     ssh-keygen -t ed25519 -N '' -C plakar-bench -f /data/bench/deploy_key
 
 The **plakar-bench** workflow starts a run by hand. It needs a self-hosted
-runner labelled `plakar-bench` on the machine, whose user may run
-`plakar-bench` through sudo.
+runner labelled `plakar-bench` on the machine. `rig/runner.sh` installs one, as a
+user that may only run `plakar-bench` through sudo, and prints how to register it.
+Its runner group must be limited to this workflow on `main`.
 
 ## What the numbers mean
 
