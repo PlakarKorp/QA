@@ -1,0 +1,9 @@
+[Unit]
+Description=Profile plakar backups
+Wants=network-online.target
+After=network-online.target minio.service
+Requires=minio.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/plakar-bench run

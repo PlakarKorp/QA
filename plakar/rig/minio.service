@@ -1,0 +1,15 @@
+[Unit]
+Description=S3 server for plakar-bench
+After=network.target
+
+[Service]
+User=minio
+Group=minio
+EnvironmentFile=@ROOT@/minio.env
+Environment=MINIO_BROWSER=off MINIO_UPDATE=off
+ExecStart=@ROOT@/bin/minio server --quiet --address 127.0.0.1:9100 @ROOT@/minio
+LimitNOFILE=1048576
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
