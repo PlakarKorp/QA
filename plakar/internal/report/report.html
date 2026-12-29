@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>plakar benchmark {{.Run.ID}}</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f6f6f5; --surface: #ffffff; --ink: #191919; --muted: #666666; --line: #e4e4e2;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --bad: #dc3c3d;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #101010; --surface: #191919; --ink: #efefef; --muted: #9c9c9c; --line: #333333;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 system-ui, sans-serif; }
+main { max-width: 1280px; margin: 0 auto; padding: 32px 20px 64px; }
+h1 { font-size: 24px; margin: 0 0 4px; }
+h2 { font-size: 18px; margin: 40px 0 12px; }
+h3 { font-size: 14px; margin: 0 0 2px; }
+a { color: inherit; }
+.muted { color: var(--muted); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; min-width: 0; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 16px; }
+.scroll { overflow-x: auto; }
+.pick { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-bottom: 16px; }
+select { font: inherit; padding: 4px 8px; margin-left: 4px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+tr.group td { border-top: 2px solid var(--line); }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 7px 10px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { color: var(--muted); font-weight: 500; }
+th.l, td.l { text-align: left; }
+tr:last-child td { border-bottom: 0; }
+td small { color: var(--muted); display: block; }
+.err { color: var(--bad); white-space: normal; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted); font-size: 12px; margin: 2px 0 6px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+.plot { position: relative; }
+.plot svg { display: block; width: 100%; height: auto; overflow: visible; }
+.plot text { fill: var(--muted); font-size: 11px; }
+.tip { position: absolute; top: 0; pointer-events: none; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 6px; padding: 6px 9px; font-size: 12px; white-space: nowrap; box-shadow: 0 2px 8px #0002; }
+.tip b { font-variant-numeric: tabular-nums; }
+.tip i { display: inline-block; width: 10px; height: 2px; vertical-align: middle; margin-right: 6px; }
+iframe { display: block; width: 100%; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+summary { cursor: pointer; padding: 6px 0; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 16px; margin: 0; }
+dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+<h1>plakar benchmark</h1>
+<div class="muted" id="sub"></div>
+
+<h2>Summary</h2>
+<div class="card scroll"><table id="summary"></table></div>
+<p class="muted">Times cover plakar, its plugins and its cached daemon. “Cores used” is (user + sys) / wall.
+“Speedup” compares the wall time with the <code>-cpu 1</code> run. The change is against the previous run of the same scenario and ref.
+<code>-cpu 1</code> limits the plakar process only: the S3 plugin still uses every core.</p>
+
+<h2>Details</h2>
+<div class="pick"><label>Scenario <select id="scenario"></select></label> <label>Operation <select id="op"></select></label></div>
+<div id="detail"></div>
+
+<h2>History</h2>
+<div class="grid" id="trends"></div>
+<div class="card scroll" style="margin-top:16px"><table id="history"></table></div>
+
+<h2>Setup</h2>
+<div class="card"><dl id="setup"></dl></div>
+</main>
+<script>
+const run = {{.Run}}, history_ = {{.History}}, runs = {{.Runs}}, stacks = {{.Stacks}};
+const NAMES = {fs: 'FS', s3: 'S3'};
+const OPS = {'backup-1': 'First backup', 'backup-2': 'Second backup', check: 'Check', restore: 'Restore', sync: 'Sync'};
+const opTitle = o => OPS[o] || o;
+const title = s => s.split('-').map(p => NAMES[p] || p).join(' → ');
+const el = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  Object.assign(e, props);
+  e.append(...kids);
+  return e;
+};
+const svg = (tag, attrs = {}) => {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
+};
+const secs = s => s >= 120 ? `${Math.floor(s / 60)}m ${Math.round(s % 60).toString().padStart(2, '0')}s` : `${s.toFixed(1)}s`;
+const bytes = b => {
+  const u = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+  let i = 0;
+  while (b >= 1024 && i < 4) { b /= 1024; i++; }
+  return `${b.toFixed(i < 2 || b >= 100 ? 0 : 1)} ${u[i]}`;
+};
+const day = r => r.started.slice(0, 16).replace('T', ' ');
+const find = (r, res) => (r.results || []).find(x => x.scenario === res.scenario && x.op === res.op && x.cpus === res.cpus && !x.error);
+const cores = n => n === 1 ? '1 core' : `${n} cores`;
+
+// niceStep gives round ticks; bytes round to powers of two.
+function niceStep(max, binary) {
+  const raw = max / 4;
+  if (!(raw > 0)) return 1;
+  const base = binary ? 2 ** Math.floor(Math.log2(raw)) : 10 ** Math.floor(Math.log10(raw));
+  return (binary ? [1, 2] : [1, 2, 5, 10]).map(m => m * base).find(s => s >= raw);
+}
+
+// chart draws series over x, as lines or as a stack, with one shared readout.
+function chart({xs, series, stacked, max, fmt, xfmt, binary, height = 200}) {
+  const W = 600, H = height, L = 56, R = 8, T = 8, B = 22;
+  const totals = xs.map((_, i) => stacked ? series.reduce((a, s) => a + (s.v[i] || 0), 0) : Math.max(...series.map(s => s.v[i] || 0)));
+  const step = max ? max / 4 : niceStep(Math.max(...totals, 0), binary);
+  const top = max || Math.ceil(Math.max(...totals, 0) / step || 1) * step;
+  const x0 = xs[0], x1 = xs[xs.length - 1];
+  const X = v => L + (x1 > x0 ? (v - x0) / (x1 - x0) : .5) * (W - L - R);
+  const Y = v => H - B - Math.min(v, top) / top * (H - T - B);
+  const s = svg('svg', {viewBox: `0 0 ${W} ${H}`, role: 'img'});
+  for (let v = 0; v <= top * 1.001; v += step) {
+    s.append(svg('line', {x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: 'var(--line)'}));
+    const t = svg('text', {x: L - 8, y: Y(v) + 4, 'text-anchor': 'end'});
+    t.textContent = fmt(v);
+    s.append(t);
+  }
+  for (const [v, a] of x1 > x0 ? [[x0, 'start'], [x1, 'end']] : [[x0, 'middle']]) {
+    const t = svg('text', {x: X(v), y: H - 5, 'text-anchor': a});
+    t.textContent = xfmt(v);
+    s.append(t);
+  }
+  let base = xs.map(() => 0);
+  for (const {v, color} of series) {
+    if (stacked) {
+      const up = xs.map((x, i) => `${X(x)},${Y(base[i] + (v[i] || 0))}`);
+      const down = xs.map((x, i) => `${X(x)},${Y(base[i])}`).reverse();
+      s.append(svg('polygon', {points: up.concat(down).join(' '), fill: color}));
+      base = base.map((b, i) => b + (v[i] || 0));
+      continue;
+    }
+    const pts = xs.map((x, i) => v[i] == null ? null : [X(x), Y(v[i])]).filter(Boolean);
+    s.append(svg('polyline', {points: pts.map(p => p.join()).join(' '), fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linejoin': 'round'}));
+    if (xs.length <= 60) for (const [cx, cy] of pts) s.append(svg('circle', {cx, cy, r: 4, fill: color, stroke: 'var(--surface)', 'stroke-width': 2}));
+  }
+  const hair = svg('line', {y1: T, y2: H - B, stroke: 'var(--muted)', visibility: 'hidden'});
+  s.append(hair);
+  const tip = el('div', {className: 'tip', hidden: true});
+  const box = el('div', {className: 'plot'}, s, tip);
+  const show = i => {
+    hair.setAttribute('x1', X(xs[i])); hair.setAttribute('x2', X(xs[i])); hair.setAttribute('visibility', 'visible');
+    tip.replaceChildren(el('div', {className: 'muted'}, xfmt(xs[i])));
+    for (const {name, color, v} of series) {
+      const key = el('i'); key.style.background = color;
+      tip.append(el('div', {}, key, el('b', {}, v[i] == null ? '–' : fmt(v[i])), ` ${name}`));
+    }
+    tip.hidden = false;
+    const at = X(xs[i]) / W;
+    tip.style.left = at < .5 ? `${at * 100 + 2}%` : '';
+    tip.style.right = at < .5 ? '' : `${(1 - at) * 100 + 2}%`;
+  };
+  const hide = () => { tip.hidden = true; hair.setAttribute('visibility', 'hidden'); };
+  let cur = 0;
+  s.addEventListener('pointermove', e => {
+    const r = s.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * W;
+    cur = xs.reduce((b, x, i) => Math.abs(X(x) - px) < Math.abs(X(xs[b]) - px) ? i : b, 0);
+    show(cur);
+  });
+  s.addEventListener('pointerleave', hide);
+  s.setAttribute('tabindex', 0);
+  s.addEventListener('focus', () => show(cur));
+  s.addEventListener('blur', hide);
+  s.addEventListener('keydown', e => {
+    const d = {ArrowLeft: -1, ArrowRight: 1}[e.key];
+    if (d) { cur = Math.max(0, Math.min(xs.length - 1, cur + d)); show(cur); e.preventDefault(); }
+  });
+  return box;
+}
+function legend(series) {
+  return el('div', {className: 'legend'}, ...series.map(({name, color}) => {
+    const key = el('i'); key.style.background = color;
+    return el('span', {}, key, name);
+  }));
+}
+function row(cells, tag = 'td', left = 1) {
+  return el('tr', {}, ...cells.map((c, i) => el(tag, {className: i < left ? 'l' : ''}, ...[c].flat())));
+}
+
+document.getElementById('sub').append(`${day(run)} UTC · ${run.ref} · `,
+  el('a', {href: `https://github.com/PlakarKorp/plakar/commit/${run.commit}`}, run.commit.slice(0, 9)), ` · kloset ${run.kloset}`);
+
+const earlier = history_.slice(0, -1).filter(r => r.ref === run.ref);
+// Keep the scenarios in order, and the runs of an operation side by side.
+const place = r => (run.results || []).findIndex(x => x.scenario === r.scenario && x.op === r.op);
+const results = [...(run.results || [])].sort((a, b) => place(a) - place(b) || b.cpus - a.cpus);
+const summary = document.getElementById('summary');
+summary.append(el('thead', {}, row(['Scenario', 'Operation', 'CPU', 'Wall time', 'Change', 'Speedup', 'User time', 'Sys time', 'Cores used', 'Peak RSS', 'Size', 'S3 server CPU'], 'th', 2)));
+const body = el('tbody');
+let group_;
+for (const r of results) {
+  const link = el('a', {href: `#${r.scenario}/${r.op}`}, opTitle(r.op));
+  const first = r.scenario !== group_;
+  group_ = r.scenario;
+  if (r.error) {
+    body.append(el('tr', {className: first ? 'group' : ''}, el('td', {className: 'l'}, title(r.scenario)), el('td', {className: 'l'}, link), el('td', {}, String(r.cpus)), el('td', {className: 'l err', colSpan: 9}, `✕ failed: ${r.error}`)));
+    continue;
+  }
+  const prev = earlier.map(h => find(h, r)).filter(Boolean).pop();
+  const one = find(run, {...r, cpus: 1});
+  const pct = prev && (r.wall / prev.wall - 1) * 100;
+  const tr = row([
+    title(r.scenario), link, String(r.cpus), el('b', {}, secs(r.wall)),
+    prev ? `${pct > 0 ? '▲ +' : pct < 0 ? '▼ ' : ''}${pct.toFixed(1)}%` : '–',
+    one && r.cpus !== 1 ? `${(one.wall / r.wall).toFixed(1)}×` : '–',
+    secs(r.user), secs(r.sys), ((r.user + r.sys) / r.wall).toFixed(1),
+    bytes(r.peak_rss), r.size ? bytes(r.size) : '–', r.s3_cpu ? secs(r.s3_cpu) : '–',
+  ], 'td', 2);
+  if (first) tr.className = 'group';
+  body.append(tr);
+}
+summary.append(body);
+
+const RSS = [['plakar', 'var(--s1)', k => k === 'plakar'], ['S3 plugin', 'var(--s2)', k => k.startsWith('s3')], ['cached', 'var(--s3)', k => k === 'cached']];
+const CPU = [['user', 'var(--s1)'], ['sys', 'var(--s2)'], ['iowait', 'var(--s3)'], ['steal', 'var(--s4)']];
+const detail = document.getElementById('detail');
+function show(scenario, op) {
+  const group = results.filter(r => r.scenario === scenario && r.op === op);
+  const cpu = el('div', {className: 'grid'}), rss = el('div', {className: 'grid'}), flames = el('div', {className: 'card'});
+  for (const r of group) {
+    if (r.samples && r.samples.length) {
+      const xs = r.samples.map(s => s.t);
+      const c = CPU.map(([n, color]) => ({name: n, color, v: r.samples.map(s => s[n])}));
+      cpu.append(el('div', {className: 'card'}, el('h3', {}, `Machine CPU, plakar on ${cores(r.cpus)}`), el('div', {className: 'muted'}, 'cores busy, whole machine'), legend(c),
+        chart({xs, series: c, stacked: true, max: run.host.cpus, fmt: v => v.toFixed(v % 1 ? 1 : 0), xfmt: secs})));
+      const m = RSS.map(([n, color, is]) => ({name: n, color, v: r.samples.map(s => Object.entries(s.rss || {}).reduce((a, [k, b]) => is(k) ? a + b : a, 0))})).filter(s => s.v.some(Boolean));
+      rss.append(el('div', {className: 'card'}, el('h3', {}, `Resident memory, plakar on ${cores(r.cpus)}`), legend(m),
+        chart({xs, series: m, fmt: bytes, xfmt: secs, binary: true})));
+    }
+    const links = el('p', {className: 'muted'}, cores(r.cpus));
+    if (r.log) links.append(' · ', el('a', {href: `${runs}${run.id}/${r.log}`}, 'plakar output'));
+    if (r.flame) {
+      const src = `${runs}${run.id}/${r.flame}`;
+      links.append(' · ', el('a', {href: src}, 'flame graph, full page'));
+      if (stacks) links.append(' · ', el('a', {href: src.replace(/svg$/, 'folded.gz')}, 'folded stacks'));
+      const frame = el('iframe', {src, loading: 'lazy', title: `CPU flame graph, ${title(scenario)}, ${opTitle(op)}, ${cores(r.cpus)}`});
+      frame.style.aspectRatio = r.flame_ratio;
+      flames.append(el('details', {open: r.cpus !== 1}, el('summary', {}, `CPU flame graph, ${cores(r.cpus)}`), frame));
+    }
+    if (r.notes && r.notes.length) links.append(` · profiler said: ${r.notes.join('; ')}`);
+    flames.append(links);
+  }
+  flames.append(el('p', {className: 'muted'}, 'Every process on the machine, sampled at 99 Hz. The bottom frame is the process name; kernel frames are orange. Click a frame to zoom.'));
+  cpu.style.marginBottom = rss.style.marginBottom = '16px';
+  detail.replaceChildren(cpu, rss, flames);
+}
+const picks = [['scenario', title], ['op', opTitle]].map(([k, name]) => {
+  const s = document.getElementById(k);
+  s.append(...[...new Set(results.map(r => r[k]))].map(v => el('option', {value: v}, name(v))));
+  s.addEventListener('change', () => { location.hash = picks.map(p => p.value).join('/'); });
+  return s;
+});
+function route(scroll) {
+  const [scenario, op] = location.hash.slice(1).split('/');
+  if (results.some(r => r.scenario === scenario && r.op === op)) {
+    picks[0].value = scenario; picks[1].value = op;
+    if (scroll) detail.previousElementSibling.previousElementSibling.scrollIntoView();
+  }
+  show(picks[0].value, picks[1].value);
+}
+addEventListener('hashchange', () => route(true));
+route(location.hash);
+
+const same = history_.filter(r => r.ref === run.ref);
+const trends = document.getElementById('trends');
+const pairs = [...new Map(results.map(r => [`${r.scenario}/${r.op}`, r])).values()];
+for (const {scenario, op} of pairs) {
+  const counts = [...new Set(same.flatMap(r => (r.results || []).filter(x => x.scenario === scenario && x.op === op).map(x => x.cpus)))].sort((a, b) => b - a);
+  const series = counts.slice(0, 2).map((n, i) => ({name: cores(n), color: ['var(--s1)', 'var(--s2)'][i], v: same.map(r => find(r, {scenario, op, cpus: n})?.wall)}));
+  trends.append(el('div', {className: 'card'}, el('h3', {}, `${title(scenario)}, ${opTitle(op).toLowerCase()}: wall time`), legend(series),
+    chart({xs: same.map((_, i) => i), series, fmt: secs, xfmt: i => day(same[i])})));
+}
+const table = document.getElementById('history');
+const recent = history_.slice(-10).reverse();
+table.append(el('thead', {}, row(['Wall time', 'Operation', 'CPU', ...recent.map(h => [el('a', {href: `${runs}${h.id}/index.html`}, day(h)), el('br'), `${h.ref} ${h.commit.slice(0, 9)}`])], 'th', 2)));
+table.append(el('tbody', {}, ...results.map(r => row([title(r.scenario), opTitle(r.op), String(r.cpus),
+  ...recent.map(h => { const x = find(h, r); return x ? secs(x.wall) : '–'; })], 'td', 2))));
+
+const setup = document.getElementById('setup');
+for (const [k, v] of [
+  ['Machine', `${run.host.cpus} × ${run.host.model}, ${bytes(run.host.memory)} RAM`],
+  ['System', `${run.host.os}, Linux ${run.host.kernel}, ${run.host.fs}`],
+  ['Data', `Korpus ${run.corpus.commit.slice(0, 9)}: ${run.corpus.files.toLocaleString('en')} files, ${bytes(run.corpus.bytes)}`],
+  ['Method', 'Each scenario starts with a new encrypted store and an empty plakar cache, then runs its operations in order. What an operation reads is in the page cache first.'],
+  ['Restore and sync', 'A restore goes back to where the source is. A sync goes to an empty store of the same kind.'],
+  ['S3 server', 'MinIO on the same machine, over loopback. It competes with plakar for the cores.'],
+  ['plakar', run.version], ['S3 integration', run.s3.slice(0, 9)],
+]) setup.append(el('dt', {}, k), el('dd', {}, v));
+</script>
+</body>
+</html>

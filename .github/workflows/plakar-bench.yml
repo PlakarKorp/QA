@@ -1,0 +1,41 @@
+# Profiles plakar on the benchmark machine, on demand. See plakar/README.md.
+#
+# This repository is public: do not give it the runner directly. A pull request
+# from a fork can bring its own workflow and ask for any runner the repository
+# can use. Put the runner in an organization runner group limited to this
+# workflow on main.
+name: plakar-bench
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: plakar branch, tag, commit or refs/pull/N/head
+        type: string
+        default: main
+
+permissions: {}
+
+concurrency: plakar-bench
+
+jobs:
+  bench:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, plakar-bench]
+    timeout-minutes: 720
+    steps:
+      - name: run
+        env:
+          REF: ${{ inputs.ref }}
+        run: sudo /usr/local/bin/plakar-bench run -ref "$REF"
+
+      - name: summary
+        if: ${{ !cancelled() }}
+        run: sudo /usr/local/bin/plakar-bench summary >> "$GITHUB_STEP_SUMMARY"
+
+      - name: report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: report
+          path: /data/bench/results
